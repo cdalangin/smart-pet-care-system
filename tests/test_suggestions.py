@@ -190,7 +190,7 @@ def test_generate_does_not_retry_permanent_errors(monkeypatch):
     class Models:
         def generate_content(self, **kw):
             calls.append(1)
-            raise errors.ClientError(404, {"error": {"message": "gone"}})
+            raise errors.ClientError(400, {"error": {"message": "bad request"}})
 
     class Client:
         def __init__(self, **kw):
@@ -200,6 +200,32 @@ def test_generate_does_not_retry_permanent_errors(monkeypatch):
     with pytest.raises(llm_suggester.LLMUnavailable):
         llm_suggester._generate("hi", {})
     assert len(calls) == 1
+
+
+def test_generate_falls_back_to_next_model_when_first_is_overloaded(monkeypatch):
+    from google.genai import errors
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("GEMINI_MODEL", "primary-model")
+    monkeypatch.setattr(llm_suggester.time, "sleep", lambda _: None)
+    tried = []
+
+    class Resp:
+        text = "hello"
+
+    class Models:
+        def generate_content(self, model, **kw):
+            tried.append(model)
+            if model == "primary-model":
+                raise errors.ServerError(503, {"error": {"message": "busy"}})
+            return Resp()
+
+    class Client:
+        def __init__(self, **kw):
+            self.models = Models()
+
+    monkeypatch.setattr("google.genai.Client", Client)
+    assert llm_suggester._generate("hi", {}) == "hello"
+    assert tried == ["primary-model", llm_suggester.FALLBACK_MODELS[0]]
 
 
 def test_explain_plan_is_capped_at_four_sentences(monkeypatch):

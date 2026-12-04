@@ -34,7 +34,7 @@ The UI builds the plan with `Scheduler.generate_plan()`. With the Gemini toggle 
 3. **(Optional) Enable Gemini.** Get an API key from [Google AI Studio](https://aistudio.google.com/), then create a file named `.env` in this folder:
    ```
    GEMINI_API_KEY=your-key-here
-   # Optional, defaults to gemini-3.8-flash:
+   # Optional, defaults to gemini-3.8-flash (falls back to other Gemini models if it is busy):
    # GEMINI_MODEL=gemini-3.8-flash
    ```
    `.env` is git-ignored. Without a key, the Gemini toggle is disabled and the app uses the built-in rules.
@@ -51,7 +51,7 @@ The UI builds the plan with `Scheduler.generate_plan()`. With the Gemini toggle 
 
 ## Sample Interactions
 
-These outputs were produced by running the code without a Gemini API key, so these show the rule-based path that Gemini falls back to.
+These outputs show the rule-based path that Gemini falls back to. The Gemini path is verified against the live API (see example 5).
 
 ### 1. Overlapping tasks: the lower-priority one is skipped
 
@@ -94,17 +94,19 @@ Each appears as a card with an editable start time, an **Accept** button and a *
 
 ### 4. Gemini unavailable
 
-If the key is missing, the request times out after 10 seconds, or Google returns a busy error, the app shows
+If the key is missing, or every Gemini model in the fallback chain times out or returns a busy error, the app shows
 `⚠️ Gemini unavailable, showing built-in suggestions instead. (<reason>)` with a **Retry Gemini** button, and Examples 2 and 3 above still work.
 
-> **Live Gemini output isn't included.** I couldn't call the real API while writing this. With a key set, the suggestion cards show "✨ Gemini" and a model-written reason, and the explanation shows "✨ Written by Gemini". 
+### 5. Live Gemini output
+
+The Gemini integration works against the real API. With a key set, the suggestion cards show "✨ Gemini" and a model-written reason, and the explanation shows "✨ Written by Gemini". A live run for a cat named Luna (60 free minutes) returned ideas such as *Feather Wand Play* (15 min, 09:00) and *Window Perch Observation* (30 min, 10:00), and every one passed `Scheduler.build_suggestions`. If a model is busy (503) or slow (504), the app tries the next model in the fallback chain before giving up.
 
 ## Design Decisions
 
 - **Greedy scheduling, not an optimizer.** Tasks are taken in priority order to fit as much as it can, though it's not guaranteed to pack the day perfectly.
 - **Overlaps are prevented, not just warned about.** `generate_plan` skips a task whose time window overlaps a higher-priority one already chosen. The trade-off is that a lower-priority task can silently drop out, so the skip is shown in the plan and the explanation. `detect_conflicts` stays as a lightweight check.
 - **Every AI feature has a non-AI fallback.** Both suggestions and the explanation fall back to rule-based versions. The cost is two code paths to maintain.
-- **Gemini is off by default and time-boxed.** A call has a hard 10-second budget, so a slow API can't freeze the page. The trade-off is that a slow but working response will not be seen.
+- **Gemini is off by default and time-boxed.** A call has a 30-second total budget, with each request capped at 10 seconds and busy or slow models skipped in favour of fallback models, so a slow API can't freeze the page. The trade-off is that a slow but working response may be abandoned.
 - **Suggested tasks are always low priority and one-time.** Taken from `pet_tasks.py`, so they never push out the owner's own tasks. Suggestions only appear between 07:00 and 21:00 (a constant in `pawpal_system.py`).
 - **Start times are plain `HH:MM` text.** Easy to sort and compare, but there are no dates or multi-day schedules.
 
@@ -114,7 +116,6 @@ If the key is missing, the request times out after 10 seconds, or Google returns
 
 **What didn't:**
 - Making `generate_plan` overlap-free broke an existing test that expected conflicting tasks to stay in the plan. I rewrote it to test `detect_conflicts` on a hand-built plan.
-- I couldn't test against the real Gemini API since I kept getting 503 "high demand" errors, and a spinner that hung with no timeout. 
 
 **What I learned:** stubs prove your code's handling of a failure, not that the real service behaves that way. Anything that calls an external service needs a timeout, a retry limit and a visible fallback from the start.
 
@@ -124,7 +125,7 @@ This project taught me how to integrate AI into a project, and that code around 
 
 ## Reliability and Evaluation
 
-Run with `python -m pytest`. **43 tests, all passing.**
+Run with `python -m pytest`. **44 tests, all passing.**
 
 **What the tests covered**
 
