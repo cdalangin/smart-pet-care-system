@@ -194,7 +194,7 @@ if st.session_state.get("show_plan"):
     gemini_ready = llm_suggester.is_configured()
     use_gemini = st.toggle(
         "Use Gemini for suggestions",
-        value=False,
+        value=gemini_ready,
         disabled=not gemini_ready,
         help="Needs GEMINI_API_KEY in your .env file." if not gemini_ready else None,
     )
@@ -211,9 +211,14 @@ if st.session_state.get("show_plan"):
         pool_cache = st.session_state.setdefault("gemini_pool", {})
         if base_key not in pool_cache:
             try:
-                with st.spinner("Asking Gemini for suggestions (gives up after 10s)..."):
+                with st.spinner("Asking Gemini for suggestions..."):
                     ideas = llm_suggester.propose(scheduler, declined)
-                pool_cache[base_key] = scheduler.build_suggestions(ideas, declined)
+                built = scheduler.build_suggestions(ideas, declined)
+                if not built:
+                    raise llm_suggester.LLMUnavailable(
+                        f"Gemini proposed {len(ideas)} idea(s) but none fit the free time or rules."
+                    )
+                pool_cache[base_key] = built
             except llm_suggester.LLMUnavailable as err:
                 pool_cache[base_key] = None
                 st.session_state.gemini_error = str(err)
@@ -281,6 +286,15 @@ if st.session_state.get("show_plan"):
             if c4.button("Decline", key=f"decline_{i}_{s.pet_name}_{s.name}"):
                 declined.add((s.pet_name, s.name.lower()))
                 st.rerun()
+
+    else:
+        free = owner.availability - used
+        st.info(
+            f"No suggestions to show: you have {free} minute(s) free. Suggestions need free "
+            "minutes, so raise your available minutes or remove a task."
+            if free < 5 else
+            "No suggestions to show: every idea was already accepted, declined, or already a task."
+        )
 
     with st.expander("Why this plan?"):
         explanation = None
